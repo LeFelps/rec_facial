@@ -19,6 +19,7 @@
 
 # production
 /build
+/public/mediapipe
 
 # misc
 .DS_Store
