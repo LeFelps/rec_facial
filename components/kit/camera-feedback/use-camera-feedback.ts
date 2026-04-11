@@ -61,6 +61,7 @@ export default function useCameraFeedback() {
   const [metrics, setMetrics] = useState<Metrics>(INITIAL_METRICS);
 
   useEffect(() => {
+    // TODO -> review this
     let isActive = true;
 
     const stopLoop = () => {
@@ -212,16 +213,16 @@ export default function useCameraFeedback() {
           vision.FaceDetector.createFromOptions(fileset, {
             baseOptions: { modelAssetPath: DETECTOR_MODEL_PATH },
             runningMode: "VIDEO",
-            minDetectionConfidence: 0.5,
-            minSuppressionThreshold: 0.3,
+            // minDetectionConfidence: 0.5,
+            // minSuppressionThreshold: 0.3,
           }),
           vision.FaceLandmarker.createFromOptions(fileset, {
             baseOptions: { modelAssetPath: LANDMARKER_MODEL_PATH },
             runningMode: "VIDEO",
-            numFaces: 1,
-            minFaceDetectionConfidence: 0.5,
-            minFacePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
+            // numFaces: 1,
+            // minFaceDetectionConfidence: 0.5,
+            // minFacePresenceConfidence: 0.5,
+            // minTrackingConfidence: 0.5,
             outputFaceBlendshapes: false,
             outputFacialTransformationMatrixes: false,
           }),

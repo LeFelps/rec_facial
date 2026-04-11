@@ -1,3 +1,4 @@
+import { Card, CardContent } from "~/components/ui/card";
 import type { Metrics } from "./types";
 
 type CameraFeedbackStatsProps = {
@@ -25,19 +26,22 @@ export default function CameraFeedbackStats({
   metrics,
 }: CameraFeedbackStatsProps) {
   return (
-    <div className="gap-3 grid grid-cols-2 sm:grid-cols-4 mt-4 text-slate-100 text-sm">
+    <div className="mt-4 grid grid-cols-2 gap-3 text-slate-100 sm:grid-cols-4">
       {cards.map((card) => (
-        <div
+        <Card
           key={card.key}
-          className="bg-white/5 p-3 border border-white/10 rounded-2xl"
+          size="sm"
+          className="bg-white/5 border border-white/10 text-slate-100"
         >
-          <p className="text-slate-300 text-xs uppercase tracking-[0.2em]">
-            {card.label}
-          </p>
-          <p className="mt-2 font-semibold text-2xl">
-            {formatValue(metrics, card.key)}
-          </p>
-        </div>
+          <CardContent className="px-3">
+            <p className="text-[10px] uppercase tracking-[0.16em] text-slate-300 sm:text-[11px]">
+              {card.label}
+            </p>
+            <p className="mt-1.5 text-xl font-semibold leading-none sm:text-2xl">
+              {formatValue(metrics, card.key)}
+            </p>
+          </CardContent>
+        </Card>
       ))}
     </div>
   );
