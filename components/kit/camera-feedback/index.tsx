@@ -17,8 +17,11 @@ export default function CameraFeedback() {
     canvasRef,
     cameraState,
     visionState,
+    recognitionState,
     cameraErrorMessage,
     visionErrorMessage,
+    recognitionErrorMessage,
+    recognitionMatch,
     metrics,
     retry,
   } = useCameraFeedback();
@@ -26,12 +29,24 @@ export default function CameraFeedback() {
   const statusMessage = getStatusMessage({
     cameraState,
     visionState,
+    recognitionState,
     metrics,
     cameraErrorMessage,
     visionErrorMessage,
+    recognitionErrorMessage,
+    recognitionMatch,
   });
-  const badgeLabel = getBadgeLabel(cameraState, visionState, metrics);
-  const pipelineReady = isPipelineReady(cameraState, visionState);
+  const badgeLabel = getBadgeLabel(
+    cameraState,
+    visionState,
+    recognitionState,
+    metrics,
+  );
+  const pipelineReady = isPipelineReady(
+    cameraState,
+    visionState,
+    recognitionState,
+  );
 
   return (
     <Card className="rounded-[1.75rem] border-white/10 bg-slate-950/45 py-0 text-white shadow-lg shadow-black/20">
@@ -85,6 +100,25 @@ export default function CameraFeedback() {
         </div>
 
         <CameraFeedbackStats metrics={metrics} />
+
+        {recognitionMatch ? (
+          <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-slate-200">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-slate-300">
+              Rekognition match
+            </p>
+            <p className="mt-2 text-base font-medium text-white">
+              {recognitionMatch.externalImageId ??
+                recognitionMatch.faceId ??
+                "Known face"}
+            </p>
+            <p className="mt-1 text-sm text-slate-300">
+              Similarity:{" "}
+              {recognitionMatch.similarity === null
+                ? "--"
+                : `${Math.round(recognitionMatch.similarity)}%`}
+            </p>
+          </div>
+        ) : null}
 
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p aria-live="polite" className="text-sm leading-6 text-slate-200">

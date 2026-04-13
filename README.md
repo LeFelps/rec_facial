@@ -1,5 +1,29 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Rekognition integration
+
+The main screen now has a server-side Amazon Rekognition lookup flow:
+
+1. MediaPipe detects a face and tracks landmarks in the browser.
+2. After the face stays stable with a high detection score for several frames,
+   the app crops a face snapshot from the live video.
+3. The snapshot is posted to `app/api/rekognition/search/route.ts`, which calls
+   Rekognition `SearchFacesByImage` against a configured collection.
+
+### Required configuration
+
+Copy `.env.example` into `.env.local` and set at least:
+
+```bash
+AWS_REGION=us-east-1
+AWS_REKOGNITION_COLLECTION_ID=your-face-collection-id
+```
+
+The route handler uses the standard AWS SDK credential chain on the server. For
+local development that usually means `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` in your shell or `.env.local`, or an AWS profile that
+the SDK can resolve.
+
 ## Getting Started
 
 First, run the development server:

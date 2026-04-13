@@ -8,10 +8,20 @@ import type {
   FaceLandmarkerResult,
 } from "@mediapipe/tasks-vision";
 import { clearOverlay, drawResults } from "./drawing";
+import {
+  captureFaceSnapshot,
+  getRecognitionCooldownMs,
+  getStableFaceCandidate,
+  getStableFrameThreshold,
+  searchKnownFace,
+  type RecognitionApiResponse,
+} from "./rekognition";
 import type {
   CameraState,
   FaceConnection,
   Metrics,
+  RecognitionMatch,
+  RecognitionState,
   VisionState,
 } from "./types";
 
@@ -38,6 +48,23 @@ function getMetrics(
   };
 }
 
+function getRecognitionMatch(
+  payload: RecognitionApiResponse,
+): RecognitionMatch | null {
+  if (!payload.match) {
+    return null;
+  }
+
+  return {
+    similarity: payload.match.similarity,
+    faceId: payload.match.faceId,
+    externalImageId: payload.match.externalImageId,
+    confidence: payload.match.confidence,
+    collectionId: payload.collectionId,
+    searchedFaceConfidence: payload.searchedFaceConfidence,
+  };
+}
+
 export default function useCameraFeedback() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -47,22 +74,36 @@ export default function useCameraFeedback() {
   const frameRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
   const lastMetricsUpdateRef = useRef(0);
+  const lastRecognitionAtRef = useRef(0);
+  const stableFramesRef = useRef(0);
+  const recognitionStateRef = useRef<RecognitionState>("idle");
   const connectionGroupsRef = useRef<FaceConnection[][]>([]);
 
   const [attempt, setAttempt] = useState(0);
   const [cameraState, setCameraState] = useState<CameraState>("requesting");
   const [visionState, setVisionState] = useState<VisionState>("loading");
+  const [recognitionState, setRecognitionState] =
+    useState<RecognitionState>("idle");
   const [cameraErrorMessage, setCameraErrorMessage] = useState<string | null>(
     null,
   );
   const [visionErrorMessage, setVisionErrorMessage] = useState<string | null>(
     null,
   );
+  const [recognitionErrorMessage, setRecognitionErrorMessage] = useState<
+    string | null
+  >(null);
+  const [recognitionMatch, setRecognitionMatch] =
+    useState<RecognitionMatch | null>(null);
   const [metrics, setMetrics] = useState<Metrics>(INITIAL_METRICS);
 
   useEffect(() => {
-    // TODO -> review this
     let isActive = true;
+
+    const updateRecognitionState = (nextState: RecognitionState) => {
+      recognitionStateRef.current = nextState;
+      setRecognitionState(nextState);
+    };
 
     const stopLoop = () => {
       if (frameRef.current !== null) {
@@ -95,6 +136,14 @@ export default function useCameraFeedback() {
       clearOverlay(canvasRef.current);
     };
 
+    const resetRecognition = () => {
+      stableFramesRef.current = 0;
+      lastRecognitionAtRef.current = 0;
+      setRecognitionMatch(null);
+      setRecognitionErrorMessage(null);
+      updateRecognitionState("idle");
+    };
+
     const updateMetrics = (
       detectorResult: FaceDetectorResult,
       landmarkerResult: FaceLandmarkerResult,
@@ -106,6 +155,99 @@ export default function useCameraFeedback() {
 
       lastMetricsUpdateRef.current = timestamp;
       setMetrics(getMetrics(detectorResult, landmarkerResult));
+    };
+
+    const runRecognitionSearch = async (
+      video: HTMLVideoElement,
+      detectorResult: FaceDetectorResult,
+      landmarkerResult: FaceLandmarkerResult,
+    ) => {
+      const candidate = getStableFaceCandidate(
+        detectorResult,
+        landmarkerResult,
+        video,
+      );
+
+      if (!candidate) {
+        stableFramesRef.current = 0;
+
+        if (recognitionStateRef.current === "waiting") {
+          updateRecognitionState("idle");
+        }
+
+        return;
+      }
+
+      if (
+        recognitionStateRef.current === "capturing" ||
+        recognitionStateRef.current === "searching"
+      ) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastRecognitionAtRef.current < getRecognitionCooldownMs()) {
+        return;
+      }
+
+      stableFramesRef.current += 1;
+
+      if (stableFramesRef.current < getStableFrameThreshold()) {
+        if (recognitionStateRef.current === "idle") {
+          updateRecognitionState("waiting");
+        }
+
+        return;
+      }
+
+      stableFramesRef.current = 0;
+      lastRecognitionAtRef.current = now;
+      setRecognitionErrorMessage(null);
+      updateRecognitionState("capturing");
+
+      try {
+        const imageDataUrl = captureFaceSnapshot(video, candidate.boundingBox);
+
+        if (!isActive) {
+          return;
+        }
+
+        updateRecognitionState("searching");
+        const payload = await searchKnownFace(imageDataUrl);
+
+        if (!isActive) {
+          return;
+        }
+
+        const match = getRecognitionMatch(payload);
+        setRecognitionMatch(match);
+        updateRecognitionState(payload.known ? "matched" : "unknown");
+      } catch (error) {
+        if (!isActive) {
+          return;
+        }
+
+        const errorMessage =
+          error instanceof Error ? error.message : "Unknown Rekognition error";
+        const errorCode =
+          error instanceof Error && "code" in error
+            ? String((error as Error & { code?: string }).code ?? "")
+            : "";
+
+        setRecognitionMatch(null);
+        setRecognitionErrorMessage(errorMessage);
+
+        if (
+          errorCode === "missing_configuration" ||
+          errorCode === "ResourceNotFoundException" ||
+          errorCode === "AccessDeniedException"
+        ) {
+          updateRecognitionState("config");
+          return;
+        }
+
+        updateRecognitionState("error");
+      }
     };
 
     const processFrame = () => {
@@ -142,6 +284,7 @@ export default function useCameraFeedback() {
           connectionGroups: connectionGroupsRef.current,
         });
         updateMetrics(detectorResult, landmarkerResult, timestamp);
+        void runRecognitionSearch(video, detectorResult, landmarkerResult);
       } catch (error) {
         stopLoop();
         clearOverlay(canvasRef.current);
@@ -213,16 +356,16 @@ export default function useCameraFeedback() {
           vision.FaceDetector.createFromOptions(fileset, {
             baseOptions: { modelAssetPath: DETECTOR_MODEL_PATH },
             runningMode: "VIDEO",
-            // minDetectionConfidence: 0.5,
-            // minSuppressionThreshold: 0.3,
+            minDetectionConfidence: 0.7,
+            minSuppressionThreshold: 0.3,
           }),
           vision.FaceLandmarker.createFromOptions(fileset, {
             baseOptions: { modelAssetPath: LANDMARKER_MODEL_PATH },
             runningMode: "VIDEO",
-            // numFaces: 1,
-            // minFaceDetectionConfidence: 0.5,
-            // minFacePresenceConfidence: 0.5,
-            // minTrackingConfidence: 0.5,
+            numFaces: 1,
+            minFaceDetectionConfidence: 0.7,
+            minFacePresenceConfidence: 0.7,
+            minTrackingConfidence: 0.7,
             outputFaceBlendshapes: false,
             outputFacialTransformationMatrixes: false,
           }),
@@ -267,6 +410,7 @@ export default function useCameraFeedback() {
       setMetrics(INITIAL_METRICS);
       lastVideoTimeRef.current = -1;
       lastMetricsUpdateRef.current = 0;
+      resetRecognition();
 
       const [cameraReady, visionReady] = await Promise.all([
         startCamera(),
@@ -278,7 +422,7 @@ export default function useCameraFeedback() {
       }
     };
 
-    boot();
+    void boot();
 
     return () => {
       isActive = false;
@@ -291,8 +435,11 @@ export default function useCameraFeedback() {
     canvasRef,
     cameraState,
     visionState,
+    recognitionState,
     cameraErrorMessage,
     visionErrorMessage,
+    recognitionErrorMessage,
+    recognitionMatch,
     metrics,
     retry: () => setAttempt((value) => value + 1),
   };
