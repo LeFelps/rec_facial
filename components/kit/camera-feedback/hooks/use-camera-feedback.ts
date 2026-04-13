@@ -142,6 +142,14 @@ export default function useCameraFeedback({
       setRecognitionState(nextState);
     };
 
+    const setRecognitionStateIfChanged = (nextState: RecognitionState) => {
+      if (recognitionStateRef.current === nextState) {
+        return;
+      }
+
+      updateRecognitionState(nextState);
+    };
+
     const updateRecognitionGuidance = (nextGuidance: RecognitionGuidance) => {
       const previousGuidance = recognitionGuidanceRef.current;
 
@@ -202,8 +210,12 @@ export default function useCameraFeedback({
         stableFramesRef.current = 0;
         updateRecognitionGuidance(readiness.guidance);
 
-        if (recognitionStateRef.current === "waiting") {
-          updateRecognitionState("idle");
+        if (
+          !["capturing", "searching", "matched", "unknown"].includes(
+            recognitionStateRef.current,
+          )
+        ) {
+          setRecognitionStateIfChanged("idle");
         }
 
         return;
@@ -214,6 +226,7 @@ export default function useCameraFeedback({
       }
 
       if (Date.now() - lastRecognitionAtRef.current < getRecognitionCooldownMs()) {
+        setRecognitionStateIfChanged("waiting");
         updateRecognitionGuidance({
           code: "cooldown",
           message: "Face is ready. Waiting briefly before the next recognition attempt.",
@@ -230,10 +243,7 @@ export default function useCameraFeedback({
           code: "hold-still",
           message: `Face looks good. Hold still for ${remainingFrames} more frame${remainingFrames === 1 ? "" : "s"}.`,
         });
-
-        if (recognitionStateRef.current === "idle") {
-          updateRecognitionState("waiting");
-        }
+        setRecognitionStateIfChanged("waiting");
 
         return;
       }
