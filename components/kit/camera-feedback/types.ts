@@ -42,6 +42,10 @@ export type CameraFeedbackResult = {
   retry: () => void;
 };
 
+export type CameraFeedbackProps = {
+  onFaceReadyForRecognition?: (imageDataUrl: string) => void;
+};
+
 export type FaceConnection = {
   start: number;
   end: number;

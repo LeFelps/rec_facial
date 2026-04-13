@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type {
   FaceDetector as MediaPipeFaceDetector,
@@ -13,6 +13,7 @@ import type {
   CameraFeedbackResult,
   FaceConnection,
   Metrics,
+  CameraFeedbackProps,
   RecognitionMatch,
   RecognitionState,
   VisionState,
@@ -69,7 +70,9 @@ function stopRuntime(
   clearOverlay(canvas);
 }
 
-export default function useCameraFeedback(): CameraFeedbackResult {
+export default function useCameraFeedback({
+  onFaceReadyForRecognition,
+}: CameraFeedbackProps = {}): CameraFeedbackResult {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -100,6 +103,9 @@ export default function useCameraFeedback(): CameraFeedbackResult {
   const [recognitionMatch, setRecognitionMatch] =
     useState<RecognitionMatch | null>(null);
   const [metrics, setMetrics] = useState<Metrics>(INITIAL_METRICS);
+  const emitFaceReadyForRecognition = useEffectEvent((imageDataUrl: string) => {
+    onFaceReadyForRecognition?.(imageDataUrl);
+  });
 
   useEffect(() => {
     let isActive = true;
@@ -205,6 +211,7 @@ export default function useCameraFeedback(): CameraFeedbackResult {
           return;
         }
 
+        emitFaceReadyForRecognition(imageDataUrl);
         updateRecognitionState("searching");
         const payload = await searchKnownFace(imageDataUrl);
 

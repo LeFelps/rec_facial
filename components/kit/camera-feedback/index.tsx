@@ -9,9 +9,12 @@ import {
   getStatusMessage,
   isPipelineReady,
 } from "./status";
+import type { CameraFeedbackProps } from "./types";
 import CameraFeedbackStats from "./ui/stats";
 
-export default function CameraFeedback() {
+export default function CameraFeedback({
+  onFaceReadyForRecognition,
+}: CameraFeedbackProps) {
   const {
     videoRef,
     canvasRef,
@@ -24,7 +27,7 @@ export default function CameraFeedback() {
     recognitionMatch,
     metrics,
     retry,
-  } = useCameraFeedback();
+  } = useCameraFeedback({ onFaceReadyForRecognition });
 
   const statusMessage = getStatusMessage({
     cameraState,
