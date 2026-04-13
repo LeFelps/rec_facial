@@ -14,6 +14,7 @@ import type {
   FaceConnection,
   Metrics,
   CameraFeedbackProps,
+  RecognitionGuidance,
   RecognitionMatch,
   RecognitionState,
   VisionState,
@@ -29,7 +30,7 @@ import { createVisionPipeline, stopVisionPipeline } from "../lib/mediapipe";
 import {
   captureFaceSnapshot,
   getRecognitionCooldownMs,
-  getStableFaceCandidate,
+  getRecognitionReadiness,
   getStableFrameThreshold,
   searchKnownFace,
 } from "../lib/recognition";
@@ -91,6 +92,11 @@ export default function useCameraFeedback({
   const [visionState, setVisionState] = useState<VisionState>("loading");
   const [recognitionState, setRecognitionState] =
     useState<RecognitionState>("idle");
+  const [recognitionGuidance, setRecognitionGuidance] =
+    useState<RecognitionGuidance>({
+      code: "no-face",
+      message: "No face detected yet. Center your face in the frame.",
+    });
   const [cameraErrorMessage, setCameraErrorMessage] = useState<string | null>(
     null,
   );
@@ -103,6 +109,10 @@ export default function useCameraFeedback({
   const [recognitionMatch, setRecognitionMatch] =
     useState<RecognitionMatch | null>(null);
   const [metrics, setMetrics] = useState<Metrics>(INITIAL_METRICS);
+  const recognitionGuidanceRef = useRef<RecognitionGuidance>({
+    code: "no-face",
+    message: "No face detected yet. Center your face in the frame.",
+  });
   const emitFaceReadyForRecognition = useEffectEvent((imageDataUrl: string) => {
     onFaceReadyForRecognition?.(imageDataUrl);
   });
@@ -132,11 +142,29 @@ export default function useCameraFeedback({
       setRecognitionState(nextState);
     };
 
+    const updateRecognitionGuidance = (nextGuidance: RecognitionGuidance) => {
+      const previousGuidance = recognitionGuidanceRef.current;
+
+      if (
+        previousGuidance.code === nextGuidance.code &&
+        previousGuidance.message === nextGuidance.message
+      ) {
+        return;
+      }
+
+      recognitionGuidanceRef.current = nextGuidance;
+      setRecognitionGuidance(nextGuidance);
+    };
+
     const resetRecognition = () => {
       stableFramesRef.current = 0;
       lastRecognitionAtRef.current = 0;
       setRecognitionMatch(null);
       setRecognitionErrorMessage(null);
+      updateRecognitionGuidance({
+        code: "no-face",
+        message: "No face detected yet. Center your face in the frame.",
+      });
       updateRecognitionState("idle");
     };
 
@@ -161,16 +189,18 @@ export default function useCameraFeedback({
       landmarkerResult: FaceLandmarkerResult,
     ) => {
       // Rekognition should only see a single, stable, high-confidence face.
-      // We gate on detector confidence, landmark presence, face size, and a
-      // short run of consecutive stable frames before taking a snapshot.
-      const candidate = getStableFaceCandidate(
+      // We gate on detector confidence, face size, forward-facing landmarks,
+      // and a short run of consecutive stable frames before taking a snapshot.
+      const readiness = getRecognitionReadiness(
         detectorResult,
         landmarkerResult,
         video,
       );
+      const candidate = readiness.candidate;
 
       if (!candidate) {
         stableFramesRef.current = 0;
+        updateRecognitionGuidance(readiness.guidance);
 
         if (recognitionStateRef.current === "waiting") {
           updateRecognitionState("idle");
@@ -184,12 +214,23 @@ export default function useCameraFeedback({
       }
 
       if (Date.now() - lastRecognitionAtRef.current < getRecognitionCooldownMs()) {
+        updateRecognitionGuidance({
+          code: "cooldown",
+          message: "Face is ready. Waiting briefly before the next recognition attempt.",
+        });
         return;
       }
 
       stableFramesRef.current += 1;
 
       if (stableFramesRef.current < getStableFrameThreshold()) {
+        const remainingFrames = getStableFrameThreshold() - stableFramesRef.current;
+
+        updateRecognitionGuidance({
+          code: "hold-still",
+          message: `Face looks good. Hold still for ${remainingFrames} more frame${remainingFrames === 1 ? "" : "s"}.`,
+        });
+
         if (recognitionStateRef.current === "idle") {
           updateRecognitionState("waiting");
         }
@@ -200,6 +241,10 @@ export default function useCameraFeedback({
       stableFramesRef.current = 0;
       lastRecognitionAtRef.current = Date.now();
       setRecognitionErrorMessage(null);
+      updateRecognitionGuidance({
+        code: "ready",
+        message: "Face is centered and forward. Capturing snapshot now.",
+      });
       updateRecognitionState("capturing");
 
       try {
@@ -390,6 +435,7 @@ export default function useCameraFeedback({
     cameraState,
     visionState,
     recognitionState,
+    recognitionGuidance,
     cameraErrorMessage,
     visionErrorMessage,
     recognitionErrorMessage,

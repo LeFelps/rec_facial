@@ -21,6 +21,7 @@ export default function CameraFeedback({
     cameraState,
     visionState,
     recognitionState,
+    recognitionGuidance,
     cameraErrorMessage,
     visionErrorMessage,
     recognitionErrorMessage,
@@ -33,6 +34,7 @@ export default function CameraFeedback({
     cameraState,
     visionState,
     recognitionState,
+    recognitionGuidance,
     metrics,
     cameraErrorMessage,
     visionErrorMessage,
@@ -43,6 +45,7 @@ export default function CameraFeedback({
     cameraState,
     visionState,
     recognitionState,
+    recognitionGuidance,
     metrics,
   );
   const pipelineReady = isPipelineReady(
@@ -103,6 +106,13 @@ export default function CameraFeedback({
         </div>
 
         <CameraFeedbackStats metrics={metrics} />
+
+        <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-slate-200">
+          <p className="text-[11px] uppercase tracking-[0.16em] text-slate-300">
+            Recognition guidance
+          </p>
+          <p className="mt-2 leading-6 text-white">{recognitionGuidance.message}</p>
+        </div>
 
         {recognitionMatch ? (
           <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-slate-200">

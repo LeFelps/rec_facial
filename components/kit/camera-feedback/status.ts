@@ -1,6 +1,7 @@
 import type {
   CameraState,
   Metrics,
+  RecognitionGuidance,
   RecognitionMatch,
   RecognitionState,
   VisionState,
@@ -10,6 +11,7 @@ type StatusOptions = {
   cameraState: CameraState;
   visionState: VisionState;
   recognitionState: RecognitionState;
+  recognitionGuidance: RecognitionGuidance;
   metrics: Metrics;
   cameraErrorMessage: string | null;
   visionErrorMessage: string | null;
@@ -21,6 +23,7 @@ export function getStatusMessage({
   cameraState,
   visionState,
   recognitionState,
+  recognitionGuidance,
   metrics,
   cameraErrorMessage,
   visionErrorMessage,
@@ -82,21 +85,22 @@ export function getStatusMessage({
     return `Rekognition search failed. ${recognitionErrorMessage ?? ""}`.trim();
   }
 
-  if (recognitionState === "waiting" && metrics.facesDetected > 0) {
-    return "Face detected. Hold still while the app waits for a high-confidence snapshot.";
+  if (
+    recognitionState === "waiting" ||
+    recognitionGuidance.code !== "ready" ||
+    metrics.facesDetected > 0
+  ) {
+    return recognitionGuidance.message;
   }
 
-  if (metrics.facesDetected > 0) {
-    return `Detected ${metrics.facesDetected} face${metrics.facesDetected > 1 ? "s" : ""} with ${metrics.primaryLandmarkCount} landmarks on the primary face.`;
-  }
-
-  return "Camera is live. No face detected yet.";
+  return recognitionGuidance.message;
 }
 
 export function getBadgeLabel(
   cameraState: CameraState,
   visionState: VisionState,
   recognitionState: RecognitionState,
+  recognitionGuidance: RecognitionGuidance,
   metrics: Metrics,
 ) {
   if (recognitionState === "matched") {
@@ -117,6 +121,26 @@ export function getBadgeLabel(
 
   if (recognitionState === "config" || recognitionState === "error") {
     return "Issue";
+  }
+
+  if (recognitionGuidance.code === "too-far") {
+    return "Too far";
+  }
+
+  if (recognitionGuidance.code === "face-forward") {
+    return "Face forward";
+  }
+
+  if (recognitionGuidance.code === "multiple-faces") {
+    return "One face";
+  }
+
+  if (recognitionGuidance.code === "hold-still") {
+    return "Hold still";
+  }
+
+  if (recognitionGuidance.code === "low-confidence") {
+    return "Adjust";
   }
 
   if (cameraState === "live" && visionState === "ready") {

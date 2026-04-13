@@ -12,6 +12,21 @@ export type RecognitionState =
   | "config"
   | "error";
 
+export type RecognitionGuidanceCode =
+  | "no-face"
+  | "multiple-faces"
+  | "low-confidence"
+  | "too-far"
+  | "face-forward"
+  | "hold-still"
+  | "cooldown"
+  | "ready";
+
+export type RecognitionGuidance = {
+  code: RecognitionGuidanceCode;
+  message: string;
+};
+
 export type Metrics = {
   facesDetected: number;
   landmarkFaces: number;
@@ -34,6 +49,7 @@ export type CameraFeedbackResult = {
   cameraState: CameraState;
   visionState: VisionState;
   recognitionState: RecognitionState;
+  recognitionGuidance: RecognitionGuidance;
   cameraErrorMessage: string | null;
   visionErrorMessage: string | null;
   recognitionErrorMessage: string | null;
