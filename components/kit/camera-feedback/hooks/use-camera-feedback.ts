@@ -1,71 +1,75 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import type {
   FaceDetector as MediaPipeFaceDetector,
   FaceDetectorResult,
   FaceLandmarker as MediaPipeFaceLandmarker,
   FaceLandmarkerResult,
 } from "@mediapipe/tasks-vision";
-import { clearOverlay, drawResults } from "./drawing";
+import type {
+  CameraState,
+  CameraFeedbackResult,
+  FaceConnection,
+  Metrics,
+  RecognitionMatch,
+  RecognitionState,
+  VisionState,
+} from "../types";
+import { clearOverlay, drawResults } from "../lib/drawing";
+import {
+  startCameraStream,
+  stopAnimationLoop,
+  stopCameraStream,
+} from "../lib/camera";
+import { INITIAL_METRICS } from "../lib/constants";
+import { createVisionPipeline, stopVisionPipeline } from "../lib/mediapipe";
 import {
   captureFaceSnapshot,
   getRecognitionCooldownMs,
   getStableFaceCandidate,
   getStableFrameThreshold,
   searchKnownFace,
-  type RecognitionApiResponse,
-} from "./rekognition";
-import type {
-  CameraState,
-  FaceConnection,
-  Metrics,
-  RecognitionMatch,
-  RecognitionState,
-  VisionState,
-} from "./types";
+} from "../lib/recognition";
+import {
+  getMetrics,
+  getRecognitionMatch,
+  isRecognitionConfigError,
+} from "../lib/state";
 
-const DETECTOR_MODEL_PATH = "/mediapipe/models/blaze_face_short_range.tflite";
-const LANDMARKER_MODEL_PATH = "/mediapipe/models/face_landmarker.task";
-const WASM_PATH = "/mediapipe/wasm";
-
-const INITIAL_METRICS: Metrics = {
-  facesDetected: 0,
-  landmarkFaces: 0,
-  primaryScore: null,
-  primaryLandmarkCount: 0,
+type RuntimeRefs = {
+  streamRef: RefObject<MediaStream | null>;
+  detectorRef: RefObject<MediaPipeFaceDetector | null>;
+  landmarkerRef: RefObject<MediaPipeFaceLandmarker | null>;
+  frameRef: RefObject<number | null>;
+  lastVideoTimeRef: RefObject<number>;
+  lastMetricsUpdateRef: RefObject<number>;
+  lastRecognitionAtRef: RefObject<number>;
+  stableFramesRef: RefObject<number>;
+  recognitionStateRef: RefObject<RecognitionState>;
+  connectionGroupsRef: RefObject<FaceConnection[][]>;
 };
 
-function getMetrics(
-  detectorResult: FaceDetectorResult,
-  landmarkerResult: FaceLandmarkerResult,
-): Metrics {
-  return {
-    facesDetected: detectorResult.detections.length,
-    landmarkFaces: landmarkerResult.faceLandmarks.length,
-    primaryScore: detectorResult.detections[0]?.categories[0]?.score ?? null,
-    primaryLandmarkCount: landmarkerResult.faceLandmarks[0]?.length ?? 0,
-  };
+function stopRuntime(
+  video: HTMLVideoElement | null,
+  canvas: HTMLCanvasElement | null,
+  refs: RuntimeRefs,
+) {
+  // Tear down every long-lived browser resource owned by the hook so retries
+  // and unmounts always restart from a clean state.
+  stopAnimationLoop(refs.frameRef.current);
+  refs.frameRef.current = null;
+  stopVisionPipeline(refs.detectorRef.current, refs.landmarkerRef.current);
+  refs.detectorRef.current = null;
+  refs.landmarkerRef.current = null;
+  refs.connectionGroupsRef.current = [];
+  stopCameraStream(video, refs.streamRef.current);
+  refs.streamRef.current = null;
+  clearOverlay(canvas);
 }
 
-function getRecognitionMatch(
-  payload: RecognitionApiResponse,
-): RecognitionMatch | null {
-  if (!payload.match) {
-    return null;
-  }
-
-  return {
-    similarity: payload.match.similarity,
-    faceId: payload.match.faceId,
-    externalImageId: payload.match.externalImageId,
-    confidence: payload.match.confidence,
-    collectionId: payload.collectionId,
-    searchedFaceConfidence: payload.searchedFaceConfidence,
-  };
-}
-
-export default function useCameraFeedback() {
+export default function useCameraFeedback(): CameraFeedbackResult {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -99,41 +103,27 @@ export default function useCameraFeedback() {
 
   useEffect(() => {
     let isActive = true;
+    const videoElement = videoRef.current;
+    const canvasElement = canvasRef.current;
+
+    // Group mutable runtime refs so boot/cleanup helpers can reset the whole
+    // pipeline without threading each ref through every call site.
+    const refs: RuntimeRefs = {
+      streamRef,
+      detectorRef,
+      landmarkerRef,
+      frameRef,
+      lastVideoTimeRef,
+      lastMetricsUpdateRef,
+      lastRecognitionAtRef,
+      stableFramesRef,
+      recognitionStateRef,
+      connectionGroupsRef,
+    };
 
     const updateRecognitionState = (nextState: RecognitionState) => {
       recognitionStateRef.current = nextState;
       setRecognitionState(nextState);
-    };
-
-    const stopLoop = () => {
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
-    };
-
-    const stopCamera = () => {
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
-      }
-    };
-
-    const stopVision = () => {
-      detectorRef.current?.close();
-      landmarkerRef.current?.close();
-      detectorRef.current = null;
-      landmarkerRef.current = null;
-      connectionGroupsRef.current = [];
-    };
-
-    const stopEverything = () => {
-      stopLoop();
-      stopVision();
-      stopCamera();
-      clearOverlay(canvasRef.current);
     };
 
     const resetRecognition = () => {
@@ -144,11 +134,13 @@ export default function useCameraFeedback() {
       updateRecognitionState("idle");
     };
 
-    const updateMetrics = (
+    const updateMetricsThrottled = (
       detectorResult: FaceDetectorResult,
       landmarkerResult: FaceLandmarkerResult,
       timestamp: number,
     ) => {
+      // MediaPipe runs every animation frame, but the metrics panel does not
+      // need to re-render that often.
       if (timestamp - lastMetricsUpdateRef.current < 180) {
         return;
       }
@@ -162,6 +154,9 @@ export default function useCameraFeedback() {
       detectorResult: FaceDetectorResult,
       landmarkerResult: FaceLandmarkerResult,
     ) => {
+      // Rekognition should only see a single, stable, high-confidence face.
+      // We gate on detector confidence, landmark presence, face size, and a
+      // short run of consecutive stable frames before taking a snapshot.
       const candidate = getStableFaceCandidate(
         detectorResult,
         landmarkerResult,
@@ -178,15 +173,11 @@ export default function useCameraFeedback() {
         return;
       }
 
-      if (
-        recognitionStateRef.current === "capturing" ||
-        recognitionStateRef.current === "searching"
-      ) {
+      if (["capturing", "searching"].includes(recognitionStateRef.current)) {
         return;
       }
 
-      const now = Date.now();
-      if (now - lastRecognitionAtRef.current < getRecognitionCooldownMs()) {
+      if (Date.now() - lastRecognitionAtRef.current < getRecognitionCooldownMs()) {
         return;
       }
 
@@ -201,11 +192,13 @@ export default function useCameraFeedback() {
       }
 
       stableFramesRef.current = 0;
-      lastRecognitionAtRef.current = now;
+      lastRecognitionAtRef.current = Date.now();
       setRecognitionErrorMessage(null);
       updateRecognitionState("capturing");
 
       try {
+        // Crop the face region from the live frame so the backend receives a
+        // focused image instead of the full camera scene.
         const imageDataUrl = captureFaceSnapshot(video, candidate.boundingBox);
 
         if (!isActive) {
@@ -219,8 +212,7 @@ export default function useCameraFeedback() {
           return;
         }
 
-        const match = getRecognitionMatch(payload);
-        setRecognitionMatch(match);
+        setRecognitionMatch(getRecognitionMatch(payload));
         updateRecognitionState(payload.known ? "matched" : "unknown");
       } catch (error) {
         if (!isActive) {
@@ -236,17 +228,9 @@ export default function useCameraFeedback() {
 
         setRecognitionMatch(null);
         setRecognitionErrorMessage(errorMessage);
-
-        if (
-          errorCode === "missing_configuration" ||
-          errorCode === "ResourceNotFoundException" ||
-          errorCode === "AccessDeniedException"
-        ) {
-          updateRecognitionState("config");
-          return;
-        }
-
-        updateRecognitionState("error");
+        updateRecognitionState(
+          isRecognitionConfigError(errorCode) ? "config" : "error",
+        );
       }
     };
 
@@ -269,6 +253,8 @@ export default function useCameraFeedback() {
         return;
       }
 
+      // MediaPipe's video APIs are synchronous, so one animation-frame loop is
+      // enough to drive drawing, metrics, and recognition decisions.
       lastVideoTimeRef.current = video.currentTime;
 
       try {
@@ -283,10 +269,11 @@ export default function useCameraFeedback() {
           landmarkerResult,
           connectionGroups: connectionGroupsRef.current,
         });
-        updateMetrics(detectorResult, landmarkerResult, timestamp);
+        updateMetricsThrottled(detectorResult, landmarkerResult, timestamp);
         void runRecognitionSearch(video, detectorResult, landmarkerResult);
       } catch (error) {
-        stopLoop();
+        stopAnimationLoop(frameRef.current);
+        frameRef.current = null;
         clearOverlay(canvasRef.current);
         setVisionState("error");
         setVisionErrorMessage(
@@ -307,34 +294,23 @@ export default function useCameraFeedback() {
 
       setCameraState("requesting");
       setCameraErrorMessage(null);
-      stopCamera();
+      stopCameraStream(videoRef.current, streamRef.current);
+      streamRef.current = null;
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: "user",
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-        });
+        const stream = await startCameraStream(videoRef.current);
 
         if (!isActive) {
-          stream.getTracks().forEach((track) => track.stop());
+          stopCameraStream(videoRef.current, stream);
           return false;
         }
 
         streamRef.current = stream;
-
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => undefined);
-        }
-
         setCameraState("live");
         return true;
       } catch (error) {
-        stopCamera();
+        stopCameraStream(videoRef.current, streamRef.current);
+        streamRef.current = null;
         setCameraState("error");
         setCameraErrorMessage(
           error instanceof Error ? error.message : "Unknown camera error",
@@ -346,55 +322,25 @@ export default function useCameraFeedback() {
     const loadVision = async () => {
       setVisionState("loading");
       setVisionErrorMessage(null);
-      stopVision();
+      stopVisionPipeline(detectorRef.current, landmarkerRef.current);
+      detectorRef.current = null;
+      landmarkerRef.current = null;
+      connectionGroupsRef.current = [];
 
       try {
-        const vision = await import("@mediapipe/tasks-vision");
-        const fileset = await vision.FilesetResolver.forVisionTasks(WASM_PATH);
-
-        const [detector, landmarker] = await Promise.all([
-          vision.FaceDetector.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: DETECTOR_MODEL_PATH },
-            runningMode: "VIDEO",
-            minDetectionConfidence: 0.7,
-            minSuppressionThreshold: 0.3,
-          }),
-          vision.FaceLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: LANDMARKER_MODEL_PATH },
-            runningMode: "VIDEO",
-            numFaces: 1,
-            minFaceDetectionConfidence: 0.7,
-            minFacePresenceConfidence: 0.7,
-            minTrackingConfidence: 0.7,
-            outputFaceBlendshapes: false,
-            outputFacialTransformationMatrixes: false,
-          }),
-        ]);
+        const pipeline = await createVisionPipeline();
 
         if (!isActive) {
-          detector.close();
-          landmarker.close();
+          stopVisionPipeline(pipeline.detector, pipeline.landmarker);
           return false;
         }
 
-        detectorRef.current = detector;
-        landmarkerRef.current = landmarker;
-        connectionGroupsRef.current = [
-          vision.FaceLandmarker.FACE_LANDMARKS_TESSELATION,
-          vision.FaceLandmarker.FACE_LANDMARKS_FACE_OVAL,
-          vision.FaceLandmarker.FACE_LANDMARKS_LEFT_EYE,
-          vision.FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE,
-          vision.FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW,
-          vision.FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW,
-          vision.FaceLandmarker.FACE_LANDMARKS_LEFT_IRIS,
-          vision.FaceLandmarker.FACE_LANDMARKS_RIGHT_IRIS,
-          vision.FaceLandmarker.FACE_LANDMARKS_LIPS,
-        ];
-
+        detectorRef.current = pipeline.detector;
+        landmarkerRef.current = pipeline.landmarker;
+        connectionGroupsRef.current = pipeline.connectionGroups;
         setVisionState("ready");
         return true;
       } catch (error) {
-        stopVision();
         clearOverlay(canvasRef.current);
         setVisionState("error");
         setVisionErrorMessage(
@@ -405,8 +351,9 @@ export default function useCameraFeedback() {
     };
 
     const boot = async () => {
-      stopLoop();
-      clearOverlay(canvasRef.current);
+      // A retry should behave like a fresh mount: clear previous results,
+      // rebuild the camera + MediaPipe pipeline, then restart the frame loop.
+      stopRuntime(videoElement, canvasElement, refs);
       setMetrics(INITIAL_METRICS);
       lastVideoTimeRef.current = -1;
       lastMetricsUpdateRef.current = 0;
@@ -426,7 +373,7 @@ export default function useCameraFeedback() {
 
     return () => {
       isActive = false;
-      stopEverything();
+      stopRuntime(videoElement, canvasElement, refs);
     };
   }, [attempt]);
 

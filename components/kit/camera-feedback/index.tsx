@@ -3,13 +3,13 @@
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import CameraFeedbackStats from "./stats";
+import useCameraFeedback from "./hooks/use-camera-feedback";
 import {
   getBadgeLabel,
   getStatusMessage,
   isPipelineReady,
 } from "./status";
-import useCameraFeedback from "./use-camera-feedback";
+import CameraFeedbackStats from "./ui/stats";
 
 export default function CameraFeedback() {
   const {

@@ -1,5 +1,5 @@
 import { Card, CardContent } from "~/components/ui/card";
-import type { Metrics } from "./types";
+import type { Metrics } from "../types";
 
 type CameraFeedbackStatsProps = {
   metrics: Metrics;

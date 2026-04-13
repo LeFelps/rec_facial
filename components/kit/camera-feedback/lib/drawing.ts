@@ -2,7 +2,7 @@ import type {
   FaceDetectorResult,
   FaceLandmarkerResult,
 } from "@mediapipe/tasks-vision";
-import type { FaceConnection } from "./types";
+import type { FaceConnection } from "../types";
 
 type DrawResultsOptions = {
   video: HTMLVideoElement | null;

@@ -1,3 +1,5 @@
+import type { RefObject } from "react";
+
 export type CameraState = "requesting" | "live" | "unsupported" | "error";
 export type VisionState = "loading" | "ready" | "error";
 export type RecognitionState =
@@ -24,6 +26,20 @@ export type RecognitionMatch = {
   confidence: number | null;
   collectionId: string | null;
   searchedFaceConfidence: number | null;
+};
+
+export type CameraFeedbackResult = {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  cameraState: CameraState;
+  visionState: VisionState;
+  recognitionState: RecognitionState;
+  cameraErrorMessage: string | null;
+  visionErrorMessage: string | null;
+  recognitionErrorMessage: string | null;
+  recognitionMatch: RecognitionMatch | null;
+  metrics: Metrics;
+  retry: () => void;
 };
 
 export type FaceConnection = {
