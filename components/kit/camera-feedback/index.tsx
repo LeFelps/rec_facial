@@ -67,7 +67,7 @@ export default function CameraFeedback({
         </div>
         <Badge
           variant={pipelineReady ? "default" : "outline"}
-          className={`gap-2 rounded-full px-3 py-1 text-xs ${
+          className={`min-w-[9.5rem] justify-center gap-2 rounded-full px-3 py-1 text-xs ${
             pipelineReady
               ? "bg-emerald-400/15 text-emerald-100"
               : "border-white/10 bg-white/10 text-slate-200"
@@ -111,7 +111,9 @@ export default function CameraFeedback({
           <p className="text-[11px] uppercase tracking-[0.16em] text-slate-300">
             Recognition guidance
           </p>
-          <p className="mt-2 leading-6 text-white">{recognitionGuidance.message}</p>
+          <p className="mt-2 min-h-[3lh] leading-6 text-white">
+            {recognitionGuidance.message}
+          </p>
         </div>
 
         {recognitionMatch ? (
@@ -133,14 +135,17 @@ export default function CameraFeedback({
           </div>
         ) : null}
 
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p aria-live="polite" className="text-sm leading-6 text-slate-200">
+        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+          <p
+            aria-live="polite"
+            className="min-h-[3lh] text-sm leading-6 text-slate-200"
+          >
             {statusMessage}
           </p>
 
           <Button
             onClick={retry}
-            className="rounded-full bg-cyan-300 px-4 text-slate-950 hover:bg-cyan-200"
+            className="rounded-full bg-cyan-300 px-4 text-slate-950 hover:bg-cyan-200 sm:justify-self-end"
           >
             Retry pipeline
           </Button>
